@@ -1,0 +1,4 @@
+# 只有在「重新生成数据」时才需要这些依赖，看网页本身不需要安装任何东西。
+# 安装：pip install -r requirements.txt
+pandas>=2.0
+openpyxl>=3.1

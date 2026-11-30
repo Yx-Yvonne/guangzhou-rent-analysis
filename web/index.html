@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>广州租房市场分析 · 数据看板</title>
+  <meta name="description" content="基于广州租房房源数据的可视化看板：各区租金水平、户型结构、面积与租金关系、地铁距离影响等。">
+  <link rel="stylesheet" href="assets/css/tokens.css">
+  <link rel="stylesheet" href="assets/css/layout.css">
+  <link rel="stylesheet" href="assets/css/components.css">
+</head>
+<body>
+  <div class="app">
+
+    <!-- ================= 页头 ================= -->
+    <header class="app-header">
+      <div class="app-header__title">
+        <h1>广州租房市场分析</h1>
+        <p class="app-header__sub" id="header-sub">正在加载数据…</p>
+      </div>
+      <div class="app-header__actions">
+        <span class="result-count" id="result-count"></span>
+        <button class="btn btn--ghost btn--icon" id="theme-toggle" type="button"
+                aria-label="切换深色 / 浅色主题" title="切换深色 / 浅色主题">◐</button>
+      </div>
+    </header>
+
+    <!-- ================= 指标卡 ================= -->
+    <section class="kpi-grid" id="kpi-grid" aria-label="关键指标">
+      <!-- 由 app.js 渲染 -->
+    </section>
+
+    <!-- ================= 筛选工具条 ================= -->
+    <section class="toolbar" aria-label="筛选条件">
+      <div class="toolbar__inner">
+        <div class="toolbar__row">
+          <span class="toolbar__label">行政区</span>
+          <div class="chips" id="district-chips" role="group" aria-label="按行政区筛选"></div>
+        </div>
+        <div class="toolbar__row">
+          <span class="toolbar__label">其他条件</span>
+          <label class="field">租赁类型
+            <select class="select" id="filter-type"></select>
+          </label>
+          <label class="field">户型
+            <select class="select" id="filter-rooms"></select>
+          </label>
+          <label class="field">月租上限
+            <input class="range" id="filter-rent" type="range" min="500" max="20000" step="100" value="20000"
+                   aria-describedby="filter-rent-value">
+            <span class="range__value" id="filter-rent-value">不限</span>
+          </label>
+          <label class="switch">
+            <input type="checkbox" id="filter-metro">
+            只看近地铁
+          </label>
+          <span class="toolbar__divider" aria-hidden="true"></span>
+          <button class="btn" id="reset-filters" type="button">重置筛选</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= 提示条 ================= -->
+    <div class="notice notice--warn" id="chart-notice" hidden>
+      <span>图表库 ECharts 没能加载：请检查网络，或把 ECharts 下载到
+        <code>web/assets/vendor/echarts.min.js</code>（可运行 <code>python scripts/fetch_vendor.py</code>）。
+        指标与筛选仍然可用。</span>
+    </div>
+
+    <!-- ================= 图表 ================= -->
+    <main class="chart-grid">
+
+      <article class="card card--wide">
+        <div class="card__head">
+          <h2 class="card__title">各区房源数量与平均租金</h2>
+          <span class="card__hint">柱状：房源数 · 折线：平均月租</span>
+        </div>
+        <div class="chart chart--tall" id="chart-district"></div>
+      </article>
+
+      <article class="card">
+        <div class="card__head">
+          <h2 class="card__title">各区平均单价</h2>
+          <span class="card__hint">元 / ㎡ · 月</span>
+        </div>
+        <div class="chart" id="chart-unitprice"></div>
+      </article>
+
+      <article class="card">
+        <div class="card__head">
+          <h2 class="card__title">户型结构</h2>
+          <span class="card__hint">按"室"数统计</span>
+        </div>
+        <div class="chart" id="chart-rooms"></div>
+      </article>
+
+      <article class="card">
+        <div class="card__head">
+          <h2 class="card__title">月租金分布</h2>
+          <span class="card__hint">每 500 元一档</span>
+        </div>
+        <div class="chart" id="chart-rent"></div>
+      </article>
+
+      <article class="card">
+        <div class="card__head">
+          <h2 class="card__title">朝向与单价</h2>
+          <span class="card__hint">南向是否更贵</span>
+        </div>
+        <div class="chart" id="chart-orientation"></div>
+      </article>
+
+      <article class="card card--wide">
+        <div class="card__head">
+          <h2 class="card__title">面积与月租金</h2>
+          <span class="card__hint">每个点是一套房源</span>
+        </div>
+        <div class="chart chart--tall" id="chart-scatter"></div>
+      </article>
+
+      <article class="card">
+        <div class="card__head">
+          <h2 class="card__title">各区租赁类型构成</h2>
+          <span class="card__hint">整租 / 合租 / 公寓</span>
+        </div>
+        <div class="chart" id="chart-type"></div>
+      </article>
+
+      <article class="card">
+        <div class="card__head">
+          <h2 class="card__title">板块平均租金 Top 10</h2>
+          <span class="card__hint">样本 ≥ 30 套的板块</span>
+        </div>
+        <div class="chart" id="chart-plate"></div>
+      </article>
+
+      <article class="card card--wide">
+        <div class="card__head">
+          <h2 class="card__title">到地铁站的距离与租金</h2>
+          <span class="card__hint">柱状：平均月租 · 折线：房源数</span>
+        </div>
+        <div class="chart" id="chart-metro"></div>
+      </article>
+
+    </main>
+
+    <!-- ================= 页脚 ================= -->
+    <footer class="app-footer">
+      <p id="footer-meta"></p>
+      <details>
+        <summary>数据来源与清洗口径</summary>
+        <p>
+          原始数据来自公开租房网站的广州房源抓取结果（明细表 28,671 行）。
+          清洗流程：解析“区-板块 / 类型 / 户型 / 面积 / 朝向”描述字段 → 统一朝向与楼层写法 →
+          区间租金取中位数 → 剔除缺少行政区、面积或租金明显异常的记录 → 按链接与严格指纹去重。
+          南沙、从化两区在原爬虫明细中缺失，用旧清洗表补齐。
+          完整统计见 <code>data/processed/build_report.json</code>，字段含义见 <code>docs/data-dictionary.md</code>。
+        </p>
+      </details>
+    </footer>
+  </div>
+
+  <noscript>
+    <p style="padding:24px;text-align:center">这个看板需要启用 JavaScript 才能显示图表。</p>
+  </noscript>
+
+  <!-- 数据（由 python -m pipeline.build 生成） -->
+  <script src="assets/data/rents.js"></script>
+  <!-- 逻辑：加载器 → 数据仓库 → 图表 → 启动 -->
+  <script src="assets/js/echarts-loader.js"></script>
+  <script src="assets/js/store.js"></script>
+  <script src="assets/js/charts.js"></script>
+  <script src="assets/js/app.js"></script>
+</body>
+</html>

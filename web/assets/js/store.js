@@ -1,0 +1,304 @@
+/* ==========================================================================
+   store.js —— 数据仓库
+   职责：把 rents.js 里的紧凑数组解码成可读对象，并提供筛选与聚合的纯函数。
+   这里不碰 DOM、不碰 ECharts，所以可以单独跑测试，也方便以后换数据源。
+   ========================================================================== */
+(function (global) {
+  "use strict";
+
+  var RAW = global.RENT_DATA;
+  if (!RAW) {
+    throw new Error("没有找到 window.RENT_DATA：请先运行 python -m pipeline.build 生成 web/assets/data/rents.js");
+  }
+
+  var DICTS = RAW.dicts;
+  var FLAGS = RAW.meta.flags;
+
+  /* 数组下标含义，与 pipeline/config.py 的 WEB_RECORD_FIELDS 一一对应 */
+  var IDX = {
+    district: 0, plate: 1, rentType: 2, rooms: 3, halls: 4, baths: 5,
+    area: 6, rent: 7, unitPrice: 8, orientation: 9, floorLevel: 10,
+    totalFloors: 11, metroLine: 12, metroStation: 13, metroDistance: 14, flags: 15
+  };
+
+  /* --- 解码 ------------------------------------------------------------- */
+  var records = RAW.records.map(function (row) {
+    var flags = row[IDX.flags];
+    return {
+      district: DICTS.district[row[IDX.district]],
+      plate: DICTS.plate[row[IDX.plate]],
+      rentType: DICTS.rentType[row[IDX.rentType]],
+      rooms: row[IDX.rooms],
+      halls: row[IDX.halls],
+      baths: row[IDX.baths],
+      area: row[IDX.area],
+      rent: row[IDX.rent],
+      unitPrice: row[IDX.unitPrice],
+      orientation: DICTS.orientation[row[IDX.orientation]],
+      floorLevel: DICTS.floorLevel[row[IDX.floorLevel]],
+      totalFloors: row[IDX.totalFloors],
+      metroLine: row[IDX.metroLine] >= 0 ? DICTS.metroLine[row[IDX.metroLine]] : "",
+      metroStation: row[IDX.metroStation] >= 0 ? DICTS.metroStation[row[IDX.metroStation]] : "",
+      metroDistance: row[IDX.metroDistance],
+      nearMetro: (flags & FLAGS.near_metro) !== 0,
+      hasElevator: (flags & FLAGS.has_elevator) !== 0,
+      hasPrivateBath: (flags & FLAGS.has_private_bath) !== 0
+    };
+  });
+
+  /* --- 统计小工具 -------------------------------------------------------- */
+  function sum(list) {
+    var total = 0;
+    for (var i = 0; i < list.length; i++) total += list[i];
+    return total;
+  }
+
+  function mean(list) {
+    return list.length ? sum(list) / list.length : 0;
+  }
+
+  function median(list) {
+    if (!list.length) return 0;
+    var sorted = list.slice().sort(function (a, b) { return a - b; });
+    var mid = Math.floor(sorted.length / 2);
+    return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  }
+
+  function round1(value) {
+    return Math.round(value * 10) / 10;
+  }
+
+  /* --- 分组小工具 -------------------------------------------------------- */
+  function groupBy(list, keyFn) {
+    var map = new Map();
+    for (var i = 0; i < list.length; i++) {
+      var key = keyFn(list[i]);
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(list[i]);
+    }
+    return map;
+  }
+
+  /* --- 分档定义（改这里就能改图表的分组方式）---------------------------- */
+  var ROOM_BUCKETS = [
+    { name: "单间", test: function (r) { return r === 1; } },
+    { name: "2 室", test: function (r) { return r === 2; } },
+    { name: "3 室", test: function (r) { return r === 3; } },
+    { name: "4 室及以上", test: function (r) { return r >= 4; } },
+    { name: "未标注", test: function (r) { return !r || r <= 0; } }
+  ];
+
+  var RENT_BIN_SIZE = 500;
+  var RENT_BIN_MAX = 10000;
+
+  var METRO_BINS = [
+    { name: "≤300m", min: 0, max: 300 },
+    { name: "300–600m", min: 300, max: 600 },
+    { name: "600m–1km", min: 600, max: 1000 },
+    { name: "1–1.5km", min: 1000, max: 1500 },
+    { name: "1.5–2km", min: 1500, max: 2000 },
+    { name: ">2km", min: 2000, max: Infinity }
+  ];
+
+  /*: 板块排行榜至少要有这么多套，避免一条样本就冲到榜首 */
+  var PLATE_MIN_SAMPLE = 30;
+
+  /* --- 筛选 -------------------------------------------------------------- */
+  /**
+   * @param {Object} state  {district, rentType, rooms, maxRent, nearMetroOnly}
+   * @returns {Array} 命中条件的房源
+   */
+  function filterRecords(state) {
+    var district = state.district || "全部";
+    var rentType = state.rentType || "全部";
+    var rooms = state.rooms === null || state.rooms === undefined ? "全部" : String(state.rooms);
+    var maxRent = state.maxRent || Infinity;
+    var nearMetroOnly = !!state.nearMetroOnly;
+
+    return records.filter(function (item) {
+      if (district !== "全部" && item.district !== district) return false;
+      if (rentType !== "全部" && item.rentType !== rentType) return false;
+      if (rooms !== "全部") {
+        /* "5+" 表示五室及以上，其余按室数精确匹配 */
+        if (rooms === "5+") {
+          if (item.rooms < 5) return false;
+        } else if (String(item.rooms) !== rooms) {
+          return false;
+        }
+      }
+      if (item.rent > maxRent) return false;
+      if (nearMetroOnly && !item.nearMetro) return false;
+      return true;
+    });
+  }
+
+  /* --- 聚合 -------------------------------------------------------------- */
+  /**
+   * 一次遍历算出所有图表要用的数据，避免每个图各扫一遍。
+   * @param {Array} rows 已筛选的房源
+   */
+  function aggregate(rows) {
+    var rents = [];
+    var unitPrices = [];
+    var nearMetro = 0;
+    var districtMap = groupBy(rows, function (r) { return r.district; });
+    var typeMap = groupBy(rows, function (r) { return r.rentType; });
+    var plateMap = groupBy(rows, function (r) { return r.plate; });
+    var roomMap = {};
+    var orientationMap = {};
+    var metroBuckets = METRO_BINS.map(function (bin) { return { name: bin.name, rents: [] }; });
+    var histCounts = new Array(Math.ceil(RENT_BIN_MAX / RENT_BIN_SIZE) + 1).fill(0);
+
+    for (var i = 0; i < rows.length; i++) {
+      var item = rows[i];
+      rents.push(item.rent);
+      unitPrices.push(item.unitPrice);
+      if (item.nearMetro) nearMetro++;
+
+      var roomKey = ROOM_BUCKETS.find(function (bucket) { return bucket.test(item.rooms); }).name;
+      (roomMap[roomKey] = roomMap[roomKey] || []).push(item);
+      (orientationMap[item.orientation] = orientationMap[item.orientation] || []).push(item);
+
+      if (item.metroDistance >= 0) {
+        for (var b = 0; b < METRO_BINS.length; b++) {
+          if (item.metroDistance >= METRO_BINS[b].min && item.metroDistance < METRO_BINS[b].max) {
+            metroBuckets[b].rents.push(item);
+            break;
+          }
+        }
+      }
+
+      var binIndex = Math.min(Math.floor(item.rent / RENT_BIN_SIZE), histCounts.length - 1);
+      histCounts[binIndex]++;
+    }
+
+    /* 各区：数量、平均租金、平均单价 */
+    var byDistrict = DICTS.district.map(function (name) {
+      var group = districtMap.get(name) || [];
+      return {
+        name: name,
+        count: group.length,
+        avgRent: Math.round(mean(group.map(function (r) { return r.rent; }))),
+        avgUnit: round1(mean(group.map(function (r) { return r.unitPrice; })))
+      };
+    }).filter(function (item) { return item.count > 0; });
+
+    /* 户型结构 */
+    var total = rows.length || 1;
+    var byRooms = ROOM_BUCKETS.map(function (bucket) {
+      var group = roomMap[bucket.name] || [];
+      return {
+        name: bucket.name,
+        count: group.length,
+        share: group.length / total,
+        avgRent: Math.round(mean(group.map(function (r) { return r.rent; })))
+      };
+    }).filter(function (item) { return item.count > 0; });
+
+    /* 租金直方图 */
+    var histLabels = [];
+    for (var h = 0; h < histCounts.length; h++) {
+      var base = h * RENT_BIN_SIZE;
+      histLabels.push(h === histCounts.length - 1 ? "≥" + base : base + "–" + (base + RENT_BIN_SIZE));
+    }
+
+    /* 朝向 */
+    var byOrientation = DICTS.orientation.map(function (name) {
+      var group = orientationMap[name] || [];
+      return {
+        name: name,
+        count: group.length,
+        avgUnit: round1(mean(group.map(function (r) { return r.unitPrice; })))
+      };
+    }).filter(function (item) { return item.count > 0 && item.name !== "未知"; });
+
+    /* 板块 Top N：先保证样本量，再按平均租金排 */
+    var byPlate = Array.from(plateMap, function (entry) {
+      var group = entry[1];
+      return {
+        name: entry[0],
+        count: group.length,
+        avgRent: Math.round(mean(group.map(function (r) { return r.rent; })))
+      };
+    })
+      .filter(function (item) { return item.count >= PLATE_MIN_SAMPLE && item.name !== "未知"; })
+      .sort(function (a, b) { return b.avgRent - a.avgRent; })
+      .slice(0, 10);
+
+    /* 租赁类型构成 */
+    var typeNames = DICTS.rentType.filter(function (name) {
+      return typeMap.has(name) && typeMap.get(name).length > 0 && name !== "未知";
+    });
+    var byType = {
+      districts: byDistrict.map(function (item) { return item.name; }),
+      series: typeNames.map(function (name) {
+        return {
+          name: name,
+          data: byDistrict.map(function (item) {
+            var group = typeMap.get(name) || [];
+            return group.filter(function (r) { return r.district === item.name; }).length;
+          })
+        };
+      })
+    };
+
+    /* 地铁距离分档 */
+    var byMetro = metroBuckets
+      .filter(function (bucket) { return bucket.rents.length > 0; })
+      .map(function (bucket) {
+        return {
+          name: bucket.name,
+          count: bucket.rents.length,
+          avgRent: Math.round(mean(bucket.rents.map(function (r) { return r.rent; })))
+        };
+      });
+
+    return {
+      count: rows.length,
+      kpi: {
+        count: rows.length,
+        avgRent: Math.round(mean(rents)),
+        medianRent: Math.round(median(rents)),
+        avgUnit: round1(mean(unitPrices)),
+        nearMetroShare: rows.length ? nearMetro / rows.length : 0
+      },
+      byDistrict: byDistrict,
+      byRooms: byRooms,
+      rentHist: { labels: histLabels, counts: histCounts, median: Math.round(median(rents)) },
+      scatter: sampleScatter(rows),
+      byType: byType,
+      byPlate: byPlate,
+      byMetro: byMetro,
+      byOrientation: byOrientation
+    };
+  }
+
+  /**
+   * 散点图抽样：17,000 个点画出来又慢又糊，最多取 4000 个，按固定步长等距抽样，
+   * 保证每次筛选后的抽样方式一致（不会"随机跳点"）。
+   */
+  function sampleScatter(rows, limit) {
+    limit = limit || 4000;
+    var step = Math.max(1, Math.ceil(rows.length / limit));
+    var points = [];
+    for (var i = 0; i < rows.length; i += step) {
+      points.push([rows[i].area, rows[i].rent]);
+    }
+    return points;
+  }
+
+  /* --- 对外接口 ---------------------------------------------------------- */
+  global.RentData = {
+    meta: RAW.meta,
+    dicts: DICTS,
+    records: records
+  };
+
+  global.RentStore = {
+    all: function () { return records; },
+    filter: filterRecords,
+    aggregate: aggregate,
+    median: median,
+    mean: mean
+  };
+})(window);

@@ -1,0 +1,22 @@
+# ---- Python ----
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+
+# ---- 编辑器 / 系统 ----
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---- 日志与临时文件 ----
+*.log
+_tmp/
+_temp/
+
+# ---- 可再生成 / 可选下载的东西 ----
+# ECharts 本地副本（运行 python scripts/fetch_vendor.py 生成；不提交也能用 CDN）
+web/assets/vendor/*.js
