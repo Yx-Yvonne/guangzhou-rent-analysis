@@ -33,11 +33,7 @@ node scripts/check_data.mjs                  # 前端数据、聚合与图表配
 guangzhou-rent-analysis/
 ├── data/
 │   ├── raw/                 # 原始数据（不要改，归档用）
-│   │   ├── 最终整合版.xlsx              # 主数据源，28,671 行
-│   │   ├── 广州租房数据_231228_*.xlsx   # 早期爬虫结果
-│   │   ├── 广州租房_240113_*.xlsx       # 早期爬虫结果（含"距地铁 X 米"）
-│   │   ├── guangzhou_rent.csv           # 早期 3,000 行样本
-│   │   └── rent_clean_legacy.csv        # 早期清洗结果（仅存档）
+│   │   └── 最终整合版.xlsx              # 唯一主数据源，28,671 行
 │   └── processed/           # 自动生成，可删除后重建
 │       ├── rents.csv                    # 清洗后的明细表（17,398 行）
 │       └── build_report.json            # 数据质量报告
@@ -71,6 +67,9 @@ guangzhou-rent-analysis/
 ├── serve.py                 # 本地预览服务器
 └── requirements.txt
 ```
+
+> 原仓库里几份重复的原始数据已删除（都能被主表完全覆盖），校验依据和找回方式见
+> [data/README.md](data/README.md)。
 
 ---
 
