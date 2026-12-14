@@ -13,6 +13,7 @@
 # 1. 看网页（内置服务器，只用 Python 标准库）
 python serve.py
 #    浏览器会自动打开 http://127.0.0.1:8000
+#    Windows 也可以直接双击项目根目录的「启动看板.bat」
 
 # 2. 改了原始数据 / 清洗规则后，重新生成数据集
 python -m pipeline.build
