@@ -62,11 +62,11 @@ window.RENT_DATA = {
     plate: [...], rentType: [...], orientation: [...],
     floorLevel: [...], metroLine: [...], metroStation: [...]
   },
-  records: [ [下标, 下标, 下标, 1, 0, 1, 60.0, 4600, 76.7, 0, 3, 0, 7, 141, 564, 5], ... ]
+  records: [ [下标, 下标, 下标, 1, 0, 1, 60.0, 4600, 76.7, 0, 3, 0, 7, 141, 564, 5, "四海公寓 8楼"], ... ]
 }
 ```
 
-每条记录是一个 16 元数组，顺序与 `pipeline/config.py` 的 `WEB_RECORD_FIELDS` 一致：
+每条记录是一个 17 元数组，顺序与 `pipeline/config.py` 的 `WEB_RECORD_FIELDS` 一致：
 
 | 位置 | 字段 | 说明 |
 | --- | --- | --- |
@@ -84,8 +84,9 @@ window.RENT_DATA = {
 | 13 | metro_station | 下标，`-1` 表示无 |
 | 14 | metro_distance_m | `-1` 表示无 |
 | 15 | flags | 位标记 |
+| 16 | title | 房源标题（字符串，推荐卡片上显示，覆盖率 98.7%） |
 
-用数组而不是对象，是为了把文件从 ~3 MB 压到 ~800 KB；字符串走字典，
+用数组而不是对象，是为了把文件从 ~3 MB 压到 ~1.3 MB（含标题）；字符串字段走字典，
 17,000 多条记录里重复的板块名只存一次。
 
 ---

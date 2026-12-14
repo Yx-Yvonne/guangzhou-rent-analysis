@@ -18,7 +18,8 @@
   var IDX = {
     district: 0, plate: 1, rentType: 2, rooms: 3, halls: 4, baths: 5,
     area: 6, rent: 7, unitPrice: 8, orientation: 9, floorLevel: 10,
-    totalFloors: 11, metroLine: 12, metroStation: 13, metroDistance: 14, flags: 15
+    totalFloors: 11, metroLine: 12, metroStation: 13, metroDistance: 14, flags: 15,
+    title: 16
   };
 
   /* --- 解码 ------------------------------------------------------------- */
@@ -42,7 +43,8 @@
       metroDistance: row[IDX.metroDistance],
       nearMetro: (flags & FLAGS.near_metro) !== 0,
       hasElevator: (flags & FLAGS.has_elevator) !== 0,
-      hasPrivateBath: (flags & FLAGS.has_private_bath) !== 0
+      hasPrivateBath: (flags & FLAGS.has_private_bath) !== 0,
+      title: row[IDX.title] || ""
     };
   });
 
@@ -287,6 +289,196 @@
     return points;
   }
 
+  /* ====================================================================== */
+  /* 推荐打分                                                               */
+  /*                                                                        */
+  /* 思路：在"当前筛选结果"里，对每套房源算 4 个 0~1 的分项分，再按偏好权重  */
+  /* 加权求和，分高的排在前面。四个分项都能用大白话解释，所以卡片上可以告诉  */
+  /* 用户"为什么推荐它"，而不是黑箱。                                        */
+  /* ====================================================================== */
+
+  /*: 四种偏好预设，权重之和为 1。想改推荐侧重点，改这里就行。 */
+  var RECOMMEND_PRESETS = {
+    balanced: {
+      label: "均衡",
+      weights: { price: 0.35, metro: 0.25, amenity: 0.2, orient: 0.2 }
+    },
+    value: {
+      label: "性价比优先",
+      weights: { price: 0.5, metro: 0.2, amenity: 0.15, orient: 0.15 }
+    },
+    commute: {
+      label: "通勤优先",
+      weights: { price: 0.25, metro: 0.5, amenity: 0.15, orient: 0.1 }
+    },
+    comfort: {
+      label: "居住舒适",
+      weights: { price: 0.2, metro: 0.15, amenity: 0.35, orient: 0.3 }
+    }
+  };
+
+  /*: 朝向分：南向最好，未知给中性分 */
+  var ORIENTATION_SCORE = {
+    "南": 1, "南北": 1, "东南": 0.9, "西南": 0.9, "东西": 0.85,
+    "东": 0.8, "西": 0.7, "东北": 0.7, "西北": 0.7
+  };
+
+  /*: 推荐条数；同一板块最多推荐几套（避免 6 张卡片全是同一个小区的房子） */
+  var RECOMMEND_LIMIT = 6;
+  var RECOMMEND_PER_PLATE = 2;
+
+  /*: 地铁距离超过 2 公里按"一样远"处理，不再继续扣分 */
+  var METRO_SCORE_CAP = 2000;
+  /*: 没有地铁距离数据时给的中性分，避免把缺数据的房源抬得太高或压得太低 */
+  var METRO_UNKNOWN_SCORE = 0.35;
+
+  function clamp01(value) {
+    return Math.max(0, Math.min(1, value));
+  }
+
+  function quantile(sorted, fraction) {
+    if (!sorted.length) return 0;
+    return sorted[Math.min(sorted.length - 1, Math.floor(fraction * sorted.length))];
+  }
+
+  /** sorted 中"严格大于 value"的第一个下标，用来算"比多少比例的候选便宜" */
+  function upperBound(sorted, value) {
+    var low = 0;
+    var high = sorted.length;
+    while (low < high) {
+      var mid = (low + high) >> 1;
+      if (sorted[mid] <= value) low = mid + 1;
+      else high = mid;
+    }
+    return low;
+  }
+
+  /**
+   * 四个分项：
+   *   price   单价比候选里最便宜的 10% 到最贵的 10% 之间落在哪
+   *   metro   距地铁越近越高（2 公里封顶）
+   *   amenity 独立卫生间 / 电梯各占一半
+   *   orient  朝向
+   */
+  function scoreRecord(record, ctx) {
+    var priceScore = 1 - clamp01((record.unitPrice - ctx.p10) / ctx.span);
+    var metroScore = record.metroDistance >= 0
+      ? 1 - Math.min(record.metroDistance, METRO_SCORE_CAP) / METRO_SCORE_CAP
+      : METRO_UNKNOWN_SCORE;
+    var amenityScore = (record.hasPrivateBath ? 0.5 : 0) + (record.hasElevator ? 0.5 : 0);
+    var orientScore = ORIENTATION_SCORE[record.orientation] || 0.5;
+    var weights = ctx.weights;
+
+    return {
+      record: record,
+      score:
+        weights.price * priceScore +
+        weights.metro * metroScore +
+        weights.amenity * amenityScore +
+        weights.orient * orientScore,
+      signals: {
+        priceScore: priceScore,
+        metroScore: metroScore,
+        amenityScore: amenityScore,
+        orientScore: orientScore,
+        /* 单价低于多少比例的候选房源 */
+        cheaperShare: (ctx.total - upperBound(ctx.prices, record.unitPrice)) / ctx.total
+      }
+    };
+  }
+
+  /** 把分数翻译成人话，最多三条 */
+  function buildReasons(record, signals) {
+    var reasons = [];
+
+    if (signals.cheaperShare >= 0.5) {
+      reasons.push("单价比 " + Math.round(signals.cheaperShare * 100) + "% 的候选房源便宜");
+    }
+    if (record.metroDistance >= 0 && record.metroDistance <= 800) {
+      reasons.push("距地铁仅 " + record.metroDistance + " 米");
+    } else if (record.metroDistance > 800 && record.metroDistance <= METRO_SCORE_CAP) {
+      reasons.push("距地铁 " + record.metroDistance + " 米");
+    }
+    if (record.hasPrivateBath && record.hasElevator) {
+      reasons.push("独立卫生间 + 电梯");
+    } else if (record.hasPrivateBath) {
+      reasons.push("带独立卫生间");
+    } else if (record.hasElevator) {
+      reasons.push("带电梯");
+    }
+    if (signals.orientScore >= 0.9) {
+      reasons.push(record.orientation + "向，采光更好");
+    }
+    if (!reasons.length) {
+      reasons.push("综合评分靠前");
+    }
+    return reasons.slice(0, 3);
+  }
+
+  /**
+   * 在给定候选里推荐房源。
+   * @param {Array} rows   已经过筛选的房源
+   * @param {string} presetKey  RECOMMEND_PRESETS 的键
+   * @param {number} [limit]   返回条数，默认 6
+   * @returns {Array<{record: Object, match: number, reasons: string[]}>}
+   */
+  function recommendRecords(rows, presetKey, limit) {
+    if (!rows.length) return [];
+    var preset = RECOMMEND_PRESETS[presetKey] || RECOMMEND_PRESETS.balanced;
+    limit = limit || RECOMMEND_LIMIT;
+
+    var prices = rows
+      .map(function (r) { return r.unitPrice; })
+      .sort(function (a, b) { return a - b; });
+    var p10 = quantile(prices, 0.1);
+    var p90 = quantile(prices, 0.9);
+    var ctx = {
+      weights: preset.weights,
+      prices: prices,
+      total: rows.length,
+      p10: p10,
+      span: Math.max(1e-6, p90 - p10)
+    };
+
+    var scored = rows
+      .map(function (row) { return scoreRecord(row, ctx); })
+      .sort(function (a, b) {
+        return b.score - a.score || a.record.rent - b.record.rent;
+      });
+
+    /* 同一个板块最多推 RECOMMEND_PER_PLATE 套，同一标题只推一次；
+       不够数再用剩下的高分解补（候选本来就少时才会发生）。 */
+    var picked = [];
+    var overflow = [];
+    var perPlate = Object.create(null);
+    var seenTitle = Object.create(null);
+    for (var i = 0; i < scored.length && picked.length < limit; i++) {
+      var item = scored[i];
+      var plate = item.record.plate;
+      var title = item.record.title;
+      var plateFull = (perPlate[plate] || 0) >= RECOMMEND_PER_PLATE;
+      var titleDuplicated = !!title && !!seenTitle[title];
+      if (!plateFull && !titleDuplicated) {
+        perPlate[plate] = (perPlate[plate] || 0) + 1;
+        if (title) seenTitle[title] = true;
+        picked.push(item);
+      } else {
+        overflow.push(item);
+      }
+    }
+    if (picked.length < limit) {
+      picked = picked.concat(overflow.slice(0, limit - picked.length));
+    }
+
+    return picked.map(function (item) {
+      return {
+        record: item.record,
+        match: Math.round(item.score * 100),
+        reasons: buildReasons(item.record, item.signals)
+      };
+    });
+  }
+
   /* --- 对外接口 ---------------------------------------------------------- */
   global.RentData = {
     meta: RAW.meta,
@@ -298,6 +490,9 @@
     all: function () { return records; },
     filter: filterRecords,
     aggregate: aggregate,
+    recommend: recommendRecords,
+    presets: RECOMMEND_PRESETS,
+    defaultPreset: "balanced",
     median: median,
     mean: mean
   };

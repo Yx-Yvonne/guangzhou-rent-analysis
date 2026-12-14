@@ -66,6 +66,7 @@ def write_web_data(rows: list[dict[str, Any]], report: dict[str, Any], path: Pat
             index["metroStation"][row["metro_station"]] if row["metro_station"] in index["metroStation"] else -1,
             int(row["metro_distance_m"]),
             flags,
+            row["title"],
         ])
 
     payload = {

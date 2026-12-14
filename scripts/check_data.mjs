@@ -76,6 +76,10 @@ check("租金与面积都是正数", () => {
   const bad = data.records.filter((r) => !(r.rent > 0) || !(r.area > 0) || !(r.unitPrice > 0));
   assert.equal(bad.length, 0, `有 ${bad.length} 条记录数值异常`);
 });
+check("房源标题已解码（覆盖率 > 90%）", () => {
+  const withTitle = data.records.filter((r) => r.title && r.title.length > 0).length;
+  assert.ok(withTitle / data.records.length > 0.9, `标题覆盖 ${(withTitle / data.records.length * 100).toFixed(1)}%`);
+});
 
 console.log("\n2) 筛选逻辑");
 check("按行政区筛选", () => {
@@ -170,6 +174,61 @@ check("调色板读到 8 个有效颜色", () => {
   const palette = charts.palette();
   assert.equal(palette.length, 8);
   palette.forEach((color) => assert.match(color, /^#[0-9a-f]{6}$/i));
+});
+
+console.log("\n6) 推荐");
+check("全量数据能推荐出 6 套", () => {
+  const list = store.recommend(store.all(), "balanced");
+  assert.equal(list.length, 6);
+});
+check("匹配度在 0~100 之间且从高到低", () => {
+  const list = store.recommend(store.all(), "balanced");
+  list.forEach((item) => assert.ok(item.match >= 0 && item.match <= 100, `match=${item.match}`));
+  for (let i = 1; i < list.length; i++) {
+    assert.ok(list[i - 1].match >= list[i].match, "排序不是从高到低");
+  }
+});
+check("每条推荐都带 1~3 条理由", () => {
+  store.recommend(store.all(), "balanced").forEach((item) => {
+    assert.ok(Array.isArray(item.reasons) && item.reasons.length > 0 && item.reasons.length <= 3);
+  });
+});
+check("推荐只来自当前筛选结果", () => {
+  const rows = store.filter({ district: "天河", maxRent: 3000 });
+  const list = store.recommend(rows, "value");
+  assert.ok(list.length > 0, "天河 3000 元内应有推荐");
+  list.forEach((item) => {
+    assert.equal(item.record.district, "天河");
+    assert.ok(item.record.rent <= 3000);
+  });
+});
+check("同一板块最多推荐 2 套", () => {
+  const list = store.recommend(store.all(), "balanced");
+  const counts = {};
+  list.forEach((item) => {
+    const plate = item.record.plate;
+    counts[plate] = (counts[plate] || 0) + 1;
+  });
+  Object.entries(counts).forEach(([plate, n]) => {
+    assert.ok(n <= 2, `板块 ${plate} 被推荐了 ${n} 次`);
+  });
+});
+check("同一标题不会重复推荐", () => {
+  const list = store.recommend(store.all(), "balanced");
+  const titles = list.map((i) => i.record.title).filter(Boolean);
+  assert.equal(new Set(titles).size, titles.length, "推荐里出现了重复标题");
+});
+check("不同偏好给出不同结果", () => {
+  const keys = (preset) => store.recommend(store.all(), preset).map((i) => i.record.rent + "|" + i.record.plate);
+  assert.notDeepEqual(keys("value"), keys("commute"));
+});
+check("候选为空时返回空数组", () => {
+  assert.equal(store.recommend([], "balanced").length, 0);
+});
+check("候选少于 6 套时不会报错", () => {
+  const rows = store.filter({ district: "从化", maxRent: 1600 });
+  const list = store.recommend(rows, "balanced");
+  assert.ok(list.length > 0 && list.length <= 6);
 });
 
 const total = failures.length;

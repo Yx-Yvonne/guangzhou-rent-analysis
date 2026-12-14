@@ -33,7 +33,8 @@
     rentType: "全部",
     rooms: "全部",
     maxRent: Infinity,
-    nearMetroOnly: false
+    nearMetroOnly: false,
+    preset: global.RentStore.defaultPreset || "balanced"
   };
 
   var RENT_SLIDER_MAX = 20000;
@@ -281,6 +282,93 @@
   }
 
   /* ====================================================================== */
+  /* 为你推荐                                                               */
+  /* ====================================================================== */
+
+  /** 房源标题来自网页抓取，可能带 < > & 引号，插进 HTML 前先转义 */
+  function escapeHtml(value) {
+    return String(value).replace(/[&<>"']/g, function (ch) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch];
+    });
+  }
+
+  function buildPresetChips() {
+    var container = $("#recommend-presets");
+    var presets = global.RentStore.presets;
+    container.innerHTML = "";
+    Object.keys(presets).forEach(function (key) {
+      var button = doc.createElement("button");
+      button.type = "button";
+      button.className = "chip";
+      button.textContent = presets[key].label;
+      button.dataset.preset = key;
+      button.setAttribute("aria-pressed", String(key === state.preset));
+      button.addEventListener("click", function () {
+        state.preset = key;
+        container.querySelectorAll(".chip").forEach(function (chip) {
+          chip.setAttribute("aria-pressed", String(chip.dataset.preset === key));
+        });
+        scheduleRender();
+      });
+      container.appendChild(button);
+    });
+  }
+
+  function renderRecommend(rows) {
+    var list = $("#recommend-list");
+    var sub = $("#recommend-sub");
+    var items = global.RentStore.recommend(rows, state.preset);
+    var preset = global.RentStore.presets[state.preset] || { label: "均衡" };
+
+    if (!items.length) {
+      sub.textContent = "当前筛选条件下没有房源";
+      list.innerHTML = '<p class="recommend__empty">把筛选条件放宽一点，我再帮你找找。</p>';
+      return;
+    }
+
+    sub.textContent =
+      "从 " + fmt.fmtNum(rows.length) + " 套符合条件的房源里，按「" + preset.label +
+      "」权重打分（单价优势 / 通勤 / 配套 / 朝向）选出 " + items.length + " 套";
+
+    list.innerHTML = items
+      .map(function (item, index) {
+        var r = item.record;
+        var spec =
+          (r.rooms > 0 ? r.rooms + "室" + r.halls + "厅" + r.baths + "卫" : "户型未标注") +
+          " · " + fmt.fmtFixed(r.area, 1) + "㎡";
+        var metro =
+          r.metroDistance >= 0
+            ? (r.metroStation ? r.metroStation + " · " : "") + "距地铁 " + fmt.fmtNum(r.metroDistance) + " 米"
+            : "地铁距离未知";
+
+        return (
+          '<article class="rec-card">' +
+            '<div class="rec-card__head">' +
+              '<span class="rec-card__rank">TOP ' + (index + 1) + "</span>" +
+              '<span class="rec-card__match">匹配度 <strong>' + item.match + "</strong></span>" +
+            "</div>" +
+            '<div class="rec-card__bar"><span style="width:' + item.match + '%"></span></div>' +
+            '<h3 class="rec-card__title">' +
+              escapeHtml(r.title || r.district + " · " + r.plate) +
+            "</h3>" +
+            '<p class="rec-card__meta">' +
+              escapeHtml(r.district) + " · " + escapeHtml(r.plate) + " · " + escapeHtml(r.rentType) +
+            "</p>" +
+            '<p class="rec-card__price"><strong>' + fmt.fmtNum(r.rent) + "</strong><span>元/月</span>" +
+              "<em>" + fmt.fmtFixed(r.unitPrice, 1) + " 元/㎡·月</em></p>" +
+            '<p class="rec-card__spec">' + spec + " · " + escapeHtml(metro) + "</p>" +
+            '<ul class="rec-card__reasons">' +
+              item.reasons
+                .map(function (reason) { return "<li>" + escapeHtml(reason) + "</li>"; })
+                .join("") +
+            "</ul>" +
+          "</article>"
+        );
+      })
+      .join("");
+  }
+
+  /* ====================================================================== */
   /* 渲染调度                                                               */
   /* ====================================================================== */
   var currentAggregate = null;
@@ -303,6 +391,7 @@
       fmt.fmtNum(global.RentData.meta.count) + " 套";
 
     renderKpis(data);
+    renderRecommend(rows);
     renderCharts(data);
   }
 
@@ -315,6 +404,7 @@
     buildSelects();
     bindRangeAndSwitch();
     bindThemeToggle();
+    buildPresetChips();
 
     /* 指标和筛选不依赖 ECharts，先渲染，保证首屏可用 */
     renderAll();

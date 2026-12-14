@@ -187,7 +187,7 @@ def _extract(raw: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None]:
         "metro_line": metro_line or "",
         "metro_station": metro_station or "",
         "metro_distance_m": metro_distance if is_metro else -1,
-        "near_metro": bool(near_metro or tags["near_metro"]),
+        "near_metro": near_metro,
         "has_elevator": tags["has_elevator"],
         "has_private_bath": tags["has_private_bath"],
         "title": parsers.clean_text(raw.get("标题")) or "",

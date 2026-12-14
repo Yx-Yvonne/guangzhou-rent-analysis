@@ -101,6 +101,7 @@ WEB_RECORD_FIELDS = [
     "metro_station",   # 下标记 metro_station 字典
     "metro_distance_m",# -1 表示未知
     "flags",           # 位标记，见 FLAG_BITS
+    "title",           # 房源标题（推荐卡片上显示）
 ]
 
 #: flags 位定义
