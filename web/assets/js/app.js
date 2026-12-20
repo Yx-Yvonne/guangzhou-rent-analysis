@@ -32,12 +32,16 @@
     district: "全部",
     rentType: "全部",
     rooms: "全部",
-    maxRent: Infinity,
+    minRent: null,
+    maxRent: null,
     nearMetroOnly: false,
-    preset: global.RentStore.defaultPreset || "balanced"
+    preset: global.RentStore.defaultPreset || "balanced",
+    sort: global.RentStore.defaultSort || "match"
   };
 
-  var RENT_SLIDER_MAX = 20000;
+  /*: 推荐列表每页显示多少张卡片（"全部结果"靠翻页看完，不一次性渲染上万张卡） */
+  var RECOMMEND_PAGE_SIZE = 24;
+  var PAGE_SIZE_OPTIONS = [24, 48, 96];
 
   function $(selector) {
     return doc.querySelector(selector);
@@ -112,19 +116,35 @@
     return element;
   }
 
-  function bindRangeAndSwitch() {
-    var slider = $("#filter-rent");
-    var output = $("#filter-rent-value");
+  function bindPriceAndSwitch() {
+    var minInput = $("#filter-rent-min");
+    var maxInput = $("#filter-rent-max");
 
-    function sync() {
-      var value = Number(slider.value);
-      state.maxRent = value >= RENT_SLIDER_MAX ? Infinity : value;
-      output.textContent = value >= RENT_SLIDER_MAX ? "不限" : fmt.fmtNum(value) + " 元";
-      var progress = ((value - Number(slider.min)) / (Number(slider.max) - Number(slider.min))) * 100;
-      slider.style.setProperty("--range-progress", progress + "%");
+    function parseLimit(input) {
+      var text = String(input.value || "").trim();
+      if (text === "") return null;
+      var value = Number(text);
+      return isNaN(value) || value < 0 ? null : value;
     }
 
-    slider.addEventListener("input", function () {
+    function sync() {
+      var min = parseLimit(minInput);
+      var max = parseLimit(maxInput);
+      /* 下限填得比上限大时自动对调，避免"明明有房却显示 0 套" */
+      if (min !== null && max !== null && min > max) {
+        var tmp = min;
+        min = max;
+        max = tmp;
+      }
+      state.minRent = min;
+      state.maxRent = max;
+    }
+
+    minInput.addEventListener("input", function () {
+      sync();
+      scheduleRender();
+    });
+    maxInput.addEventListener("input", function () {
       sync();
       scheduleRender();
     });
@@ -140,7 +160,8 @@
       state.district = "全部";
       state.rentType = "全部";
       state.rooms = "全部";
-      state.maxRent = Infinity;
+      state.minRent = null;
+      state.maxRent = null;
       state.nearMetroOnly = false;
 
       doc.querySelectorAll("#district-chips .chip").forEach(function (chip) {
@@ -148,9 +169,10 @@
       });
       $("#filter-type").value = "全部";
       $("#filter-rooms").value = "全部";
-      slider.value = String(RENT_SLIDER_MAX);
-      sync();
+      minInput.value = "";
+      maxInput.value = "";
       metro.checked = false;
+      sync();
       scheduleRender();
     });
   }
@@ -314,58 +336,138 @@
     });
   }
 
-  function renderRecommend(rows) {
+  function buildSortSelect() {
+    var select = $("#recommend-sort");
+    var sorts = global.RentStore.sorts;
+    Object.keys(sorts).forEach(function (key) {
+      select.appendChild(option(sorts[key].label, key));
+    });
+    select.value = state.sort;
+    select.addEventListener("change", function () {
+      state.sort = select.value;
+      scheduleRender();
+    });
+  }
+
+  /* 当前推荐结果（全部候选）与翻页状态 */
+  var recommendItems = [];
+  var recommendPage = 1;
+  var recommendPageSize = RECOMMEND_PAGE_SIZE;
+
+  function buildPageSizeSelect() {
+    var select = $("#recommend-pagesize");
+    PAGE_SIZE_OPTIONS.forEach(function (n) {
+      select.appendChild(option(n + " 条", String(n)));
+    });
+    select.value = String(recommendPageSize);
+    select.addEventListener("change", function () {
+      recommendPageSize = Number(select.value) || RECOMMEND_PAGE_SIZE;
+      recommendPage = 1;
+      renderRecommend();
+    });
+  }
+
+  function renderRecommendCard(item, rank) {
+    var r = item.record;
+    var spec =
+      (r.rooms > 0 ? r.rooms + "室" + r.halls + "厅" + r.baths + "卫" : "户型未标注") +
+      " · " + fmt.fmtFixed(r.area, 1) + "㎡";
+    var metro =
+      r.metroDistance >= 0
+        ? (r.metroStation ? r.metroStation + " · " : "") + "距地铁 " + fmt.fmtNum(r.metroDistance) + " 米"
+        : "地铁距离未知";
+
+    return (
+      '<article class="rec-card">' +
+        '<div class="rec-card__head">' +
+          '<span class="rec-card__rank">TOP ' + rank + "</span>" +
+          '<span class="rec-card__match">匹配度 <strong>' + item.match + "</strong></span>" +
+        "</div>" +
+        '<div class="rec-card__bar"><span style="width:' + item.match + '%"></span></div>' +
+        '<h3 class="rec-card__title">' +
+          escapeHtml(r.title || r.district + " · " + r.plate) +
+        "</h3>" +
+        '<p class="rec-card__meta">' +
+          escapeHtml(r.district) + " · " + escapeHtml(r.plate) + " · " + escapeHtml(r.rentType) +
+        "</p>" +
+        '<p class="rec-card__price"><strong>' + fmt.fmtNum(r.rent) + "</strong><span>元/月</span>" +
+          "<em>" + fmt.fmtFixed(r.unitPrice, 1) + " 元/㎡·月</em></p>" +
+        '<p class="rec-card__spec">' + spec + " · " + escapeHtml(metro) + "</p>" +
+        '<ul class="rec-card__reasons">' +
+          item.reasons
+            .map(function (reason) { return "<li>" + escapeHtml(reason) + "</li>"; })
+            .join("") +
+        "</ul>" +
+      "</article>"
+    );
+  }
+
+  function renderRecommend() {
     var list = $("#recommend-list");
     var sub = $("#recommend-sub");
-    var items = global.RentStore.recommend(rows, state.preset);
+    var countLabel = $("#recommend-count");
+    var pagerWrap = $("#recommend-pager");
     var preset = global.RentStore.presets[state.preset] || { label: "均衡" };
+    var total = recommendItems.length;
 
-    if (!items.length) {
-      sub.textContent = "当前筛选条件下没有房源";
-      list.innerHTML = '<p class="recommend__empty">把筛选条件放宽一点，我再帮你找找。</p>';
+    if (!total) {
+      sub.textContent = "当前条件下没有房源";
+      countLabel.textContent = "";
+      pagerWrap.innerHTML = "";
+      list.innerHTML = '<p class="recommend__empty">把价格区间或筛选条件放宽一点，我再帮你找找。</p>';
       return;
     }
 
+    var pages = Math.ceil(total / recommendPageSize);
+    recommendPage = Math.min(Math.max(1, recommendPage), pages);
+    var start = (recommendPage - 1) * recommendPageSize;
+    var pageItems = recommendItems.slice(start, start + recommendPageSize);
+
     sub.textContent =
-      "从 " + fmt.fmtNum(rows.length) + " 套符合条件的房源里，按「" + preset.label +
-      "」权重打分（单价优势 / 通勤 / 配套 / 朝向）选出 " + items.length + " 套";
-
-    list.innerHTML = items
-      .map(function (item, index) {
-        var r = item.record;
-        var spec =
-          (r.rooms > 0 ? r.rooms + "室" + r.halls + "厅" + r.baths + "卫" : "户型未标注") +
-          " · " + fmt.fmtFixed(r.area, 1) + "㎡";
-        var metro =
-          r.metroDistance >= 0
-            ? (r.metroStation ? r.metroStation + " · " : "") + "距地铁 " + fmt.fmtNum(r.metroDistance) + " 米"
-            : "地铁距离未知";
-
-        return (
-          '<article class="rec-card">' +
-            '<div class="rec-card__head">' +
-              '<span class="rec-card__rank">TOP ' + (index + 1) + "</span>" +
-              '<span class="rec-card__match">匹配度 <strong>' + item.match + "</strong></span>" +
-            "</div>" +
-            '<div class="rec-card__bar"><span style="width:' + item.match + '%"></span></div>' +
-            '<h3 class="rec-card__title">' +
-              escapeHtml(r.title || r.district + " · " + r.plate) +
-            "</h3>" +
-            '<p class="rec-card__meta">' +
-              escapeHtml(r.district) + " · " + escapeHtml(r.plate) + " · " + escapeHtml(r.rentType) +
-            "</p>" +
-            '<p class="rec-card__price"><strong>' + fmt.fmtNum(r.rent) + "</strong><span>元/月</span>" +
-              "<em>" + fmt.fmtFixed(r.unitPrice, 1) + " 元/㎡·月</em></p>" +
-            '<p class="rec-card__spec">' + spec + " · " + escapeHtml(metro) + "</p>" +
-            '<ul class="rec-card__reasons">' +
-              item.reasons
-                .map(function (reason) { return "<li>" + escapeHtml(reason) + "</li>"; })
-                .join("") +
-            "</ul>" +
-          "</article>"
-        );
-      })
+      "价格区间内共 " + fmt.fmtNum(total) + " 套，按「" + preset.label + "」权重打分，按" +
+      (global.RentStore.sorts[state.sort] || { label: "推荐匹配度" }).label + "排序";
+    countLabel.textContent = "第 " + recommendPage + " / " + pages + " 页";
+    list.innerHTML = pageItems
+      .map(function (item, index) { return renderRecommendCard(item, start + index + 1); })
       .join("");
+
+    if (pages <= 1) {
+      pagerWrap.innerHTML = "";
+      return;
+    }
+
+    pagerWrap.innerHTML =
+      '<button class="btn" type="button" data-page="' + (recommendPage - 1) + '"' +
+        (recommendPage <= 1 ? " disabled" : "") + ">上一页</button>" +
+      '<span class="pager__info">第 ' + recommendPage + " / " + pages + " 页</span>" +
+      '<button class="btn" type="button" data-page="' + (recommendPage + 1) + '"' +
+        (recommendPage >= pages ? " disabled" : "") + ">下一页</button>" +
+      '<label class="pager__jump">跳至<input class="input-num pager__input" type="number" min="1" max="' +
+        pages + '" value="' + recommendPage + '">页</label>';
+
+    pagerWrap.querySelectorAll("button").forEach(function (button) {
+      button.addEventListener("click", function () {
+        if (button.disabled) return;
+        var page = Number(button.dataset.page);
+        if (!page || page === recommendPage || page < 1 || page > pages) return;
+        recommendPage = page;
+        renderRecommend();
+      });
+    });
+
+    var jump = pagerWrap.querySelector(".pager__input");
+    if (jump) {
+      jump.addEventListener("change", function () {
+        var page = Number(jump.value) || 1;
+        page = Math.min(pages, Math.max(1, page));
+        if (page === recommendPage) {
+          jump.value = String(recommendPage);
+          return;
+        }
+        recommendPage = page;
+        renderRecommend();
+      });
+    }
   }
 
   /* ====================================================================== */
@@ -387,11 +489,15 @@
     var data = global.RentStore.aggregate(rows);
     currentAggregate = data;
 
+    /* 推荐结果 = 当前筛选（含价格区间）下的全部房源，按所选排序方式排好，翻页展示 */
+    recommendItems = global.RentStore.recommend(rows, state.preset, state.sort);
+    recommendPage = 1;
+
     $("#result-count").textContent = "已筛选 " + fmt.fmtNum(data.count) + " / " +
       fmt.fmtNum(global.RentData.meta.count) + " 套";
 
     renderKpis(data);
-    renderRecommend(rows);
+    renderRecommend();
     renderCharts(data);
   }
 
@@ -402,9 +508,11 @@
     renderHeader();
     buildDistrictChips();
     buildSelects();
-    bindRangeAndSwitch();
+    bindPriceAndSwitch();
     bindThemeToggle();
     buildPresetChips();
+    buildSortSelect();
+    buildPageSizeSelect();
 
     /* 指标和筛选不依赖 ECharts，先渲染，保证首屏可用 */
     renderAll();

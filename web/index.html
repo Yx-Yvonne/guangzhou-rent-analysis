@@ -45,10 +45,13 @@
           <label class="field">户型
             <select class="select" id="filter-rooms"></select>
           </label>
-          <label class="field">月租上限
-            <input class="range" id="filter-rent" type="range" min="500" max="20000" step="100" value="20000"
-                   aria-describedby="filter-rent-value">
-            <span class="range__value" id="filter-rent-value">不限</span>
+          <label class="field">价格区间
+            <input class="input-num" id="filter-rent-min" type="number" min="0" step="100" inputmode="numeric"
+                   placeholder="不限" aria-label="最低月租（元）">
+            <span class="field__sep" aria-hidden="true">–</span>
+            <input class="input-num" id="filter-rent-max" type="number" min="0" step="100" inputmode="numeric"
+                   placeholder="不限" aria-label="最高月租（元）">
+            <span class="field__unit">元/月</span>
           </label>
           <label class="switch">
             <input type="checkbox" id="filter-metro">
@@ -73,8 +76,20 @@
         <h2 class="card__title">为你推荐</h2>
         <span class="card__hint" id="recommend-sub"></span>
       </div>
-      <div class="chips" id="recommend-presets" role="group" aria-label="推荐偏好"></div>
+      <div class="recommend__controls">
+        <div class="chips" id="recommend-presets" role="group" aria-label="推荐偏好"></div>
+        <div class="recommend__tools">
+          <span class="result-count" id="recommend-count"></span>
+          <label class="field">排序
+            <select class="select" id="recommend-sort"></select>
+          </label>
+          <label class="field">每页
+            <select class="select" id="recommend-pagesize"></select>
+          </label>
+        </div>
+      </div>
       <div class="recommend__list" id="recommend-list"></div>
+      <div class="recommend__pager" id="recommend-pager"></div>
     </section>
 
     <!-- ================= 图表 ================= -->

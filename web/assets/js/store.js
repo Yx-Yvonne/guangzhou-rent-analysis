@@ -107,14 +107,15 @@
 
   /* --- 筛选 -------------------------------------------------------------- */
   /**
-   * @param {Object} state  {district, rentType, rooms, maxRent, nearMetroOnly}
+   * @param {Object} state  {district, rentType, rooms, minRent, maxRent, nearMetroOnly}
    * @returns {Array} 命中条件的房源
    */
   function filterRecords(state) {
     var district = state.district || "全部";
     var rentType = state.rentType || "全部";
     var rooms = state.rooms === null || state.rooms === undefined ? "全部" : String(state.rooms);
-    var maxRent = state.maxRent || Infinity;
+    var maxRent = state.maxRent === null || state.maxRent === undefined ? Infinity : Number(state.maxRent);
+    var minRent = state.minRent === null || state.minRent === undefined ? -Infinity : Number(state.minRent);
     var nearMetroOnly = !!state.nearMetroOnly;
 
     return records.filter(function (item) {
@@ -129,6 +130,7 @@
         }
       }
       if (item.rent > maxRent) return false;
+      if (item.rent < minRent) return false;
       if (nearMetroOnly && !item.nearMetro) return false;
       return true;
     });
@@ -323,9 +325,33 @@
     "东": 0.8, "西": 0.7, "东北": 0.7, "西北": 0.7
   };
 
-  /*: 推荐条数；同一板块最多推荐几套（避免 6 张卡片全是同一个小区的房子） */
-  var RECOMMEND_LIMIT = 6;
-  var RECOMMEND_PER_PLATE = 2;
+  /*: 推荐结果的排序方式。界面上的"排序"下拉框直接用这里的键和标签。 */
+  var RECOMMEND_SORTS = {
+    match: {
+      label: "推荐匹配度",
+      compare: function (a, b) { return b.match - a.match || a.record.rent - b.record.rent; }
+    },
+    rentAsc: {
+      label: "月租从低到高",
+      compare: function (a, b) { return a.record.rent - b.record.rent; }
+    },
+    rentDesc: {
+      label: "月租从高到低",
+      compare: function (a, b) { return b.record.rent - a.record.rent; }
+    },
+    unitAsc: {
+      label: "单价从低到高",
+      compare: function (a, b) { return a.record.unitPrice - b.record.unitPrice; }
+    },
+    metroAsc: {
+      label: "距地铁从近到远",
+      compare: function (a, b) {
+        var da = a.record.metroDistance < 0 ? 1e9 : a.record.metroDistance;
+        var db = b.record.metroDistance < 0 ? 1e9 : b.record.metroDistance;
+        return da - db;
+      }
+    }
+  };
 
   /*: 地铁距离超过 2 公里按"一样远"处理，不再继续扣分 */
   var METRO_SCORE_CAP = 2000;
@@ -416,16 +442,17 @@
   }
 
   /**
-   * 在给定候选里推荐房源。
-   * @param {Array} rows   已经过筛选的房源
-   * @param {string} presetKey  RECOMMEND_PRESETS 的键
-   * @param {number} [limit]   返回条数，默认 6
+   * 对候选房源逐套打分，并按指定方式排序；不截断，返回候选里的**全部**房源。
+   * 页面上的翻页由 app.js 负责（每页 24 条）。
+   *
+   * @param {Array} rows       已经过筛选的房源（价格区间 / 区 / 类型 / 户型 / 近地铁）
+   * @param {string} presetKey RECOMMEND_PRESETS 的键，决定四个分项的权重
+   * @param {string} [sortKey] RECOMMEND_SORTS 的键，默认按匹配度
    * @returns {Array<{record: Object, match: number, reasons: string[]}>}
    */
-  function recommendRecords(rows, presetKey, limit) {
+  function recommendRecords(rows, presetKey, sortKey) {
     if (!rows.length) return [];
     var preset = RECOMMEND_PRESETS[presetKey] || RECOMMEND_PRESETS.balanced;
-    limit = limit || RECOMMEND_LIMIT;
 
     var prices = rows
       .map(function (r) { return r.unitPrice; })
@@ -440,43 +467,22 @@
       span: Math.max(1e-6, p90 - p10)
     };
 
-    var scored = rows
-      .map(function (row) { return scoreRecord(row, ctx); })
-      .sort(function (a, b) {
-        return b.score - a.score || a.record.rent - b.record.rent;
-      });
-
-    /* 同一个板块最多推 RECOMMEND_PER_PLATE 套，同一标题只推一次；
-       不够数再用剩下的高分解补（候选本来就少时才会发生）。 */
-    var picked = [];
-    var overflow = [];
-    var perPlate = Object.create(null);
-    var seenTitle = Object.create(null);
-    for (var i = 0; i < scored.length && picked.length < limit; i++) {
-      var item = scored[i];
-      var plate = item.record.plate;
-      var title = item.record.title;
-      var plateFull = (perPlate[plate] || 0) >= RECOMMEND_PER_PLATE;
-      var titleDuplicated = !!title && !!seenTitle[title];
-      if (!plateFull && !titleDuplicated) {
-        perPlate[plate] = (perPlate[plate] || 0) + 1;
-        if (title) seenTitle[title] = true;
-        picked.push(item);
-      } else {
-        overflow.push(item);
-      }
-    }
-    if (picked.length < limit) {
-      picked = picked.concat(overflow.slice(0, limit - picked.length));
-    }
-
-    return picked.map(function (item) {
+    var items = rows.map(function (row) {
+      var scored = scoreRecord(row, ctx);
       return {
-        record: item.record,
-        match: Math.round(item.score * 100),
-        reasons: buildReasons(item.record, item.signals)
+        record: scored.record,
+        match: Math.round(scored.score * 100),
+        reasons: buildReasons(scored.record, scored.signals)
       };
     });
+
+    var sort = typeof sortKey === "string" && RECOMMEND_SORTS[sortKey]
+      ? RECOMMEND_SORTS[sortKey]
+      : RECOMMEND_SORTS.match;
+    items.sort(function (a, b) {
+      return sort.compare(a, b) || a.record.rent - b.record.rent;
+    });
+    return items;
   }
 
   /* --- 对外接口 ---------------------------------------------------------- */
@@ -492,7 +498,9 @@
     aggregate: aggregate,
     recommend: recommendRecords,
     presets: RECOMMEND_PRESETS,
+    sorts: RECOMMEND_SORTS,
     defaultPreset: "balanced",
+    defaultSort: "match",
     median: median,
     mean: mean
   };

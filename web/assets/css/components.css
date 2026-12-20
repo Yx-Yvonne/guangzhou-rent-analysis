@@ -226,6 +226,41 @@
   outline-offset: 1px;
 }
 
+/* 数字输入框（价格区间） */
+.input-num {
+  width: 78px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 6px 8px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.input-num::placeholder {
+  color: var(--text-faint);
+}
+
+.input-num:hover {
+  border-color: var(--border-strong);
+}
+
+.input-num:focus-visible,
+.input-num:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.field__sep,
+.field__unit {
+  color: var(--text-faint);
+  font-size: 12.5px;
+}
+
 /* 滑块 */
 .range {
   -webkit-appearance: none;
@@ -430,6 +465,51 @@
 /* --- 为你推荐 ------------------------------------------------------------ */
 .recommend {
   gap: var(--space-3);
+}
+
+.recommend__controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.recommend__tools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.recommend__pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  padding-top: var(--space-2);
+}
+
+.pager__info {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.pager__jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.pager__input {
+  width: 68px;
+}
+
+.btn[disabled] {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .recommend__list {
